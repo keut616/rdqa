@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="lo">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ລະບົບວິເຄາະຜົນການຝຶກອົບຮົມ (RDQA)</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Google Fonts: Noto Sans & Noto Sans Lao -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=Noto+Sans+Lao:wght@400;500;600;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans Lao', 'Noto Sans', sans-serif;
+            background-color: #f3f4f6; /* bg-gray-100 */
+        }
+        
+        @media print {
+            body { background-color: white; }
+            .print-hidden { display: none !important; }
+            .print-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+            .shadow-sm { box-shadow: none !important; border: 1px solid #e5e7eb; }
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <div class="max-w-7xl mx-auto space-y-6">
+        
+        <!-- Header & Controls -->
+        <div class="bg-white p-6 rounded-xl shadow-sm print-hidden">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-800 flex items-center gap-2">
+                        <i data-lucide="bar-chart-3" class="text-blue-600"></i>
+                        ລະບົບວິເຄາະຜົນການຝຶກອົບຮົມ
+                    </h1>
+                    <p class="text-gray-500 text-sm mt-1">ອັບໂຫຼດໄຟລ໌ Excel (ບັນທຶກເປັນ CSV) ເພື່ອເບິ່ງລາຍງານ</p>
+                </div>
+                
+                <div class="flex flex-wrap items-center gap-3 w-full md:w-auto">
+                    <label class="cursor-pointer bg-blue-50 hover:bg-blue-100 text-blue-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 border border-blue-200">
+                        <i data-lucide="upload" class="w-4 h-4"></i>
+                        <span>ອັບໂຫຼດໄຟລ໌ CSV</span>
+                        <input type="file" accept=".csv" id="file-upload" class="hidden" />
+                    </label>
+                    
+                    <select id="province-select" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2" disabled>
+                        <option value="">-- ທຸກແຂວງ --</option>
+                    </select>
+
+                    <select id="district-select" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-2" disabled>
+                        <option value="">-- ທຸກເມືອງ --</option>
+                    </select>
+
+                    <button id="print-btn" disabled class="bg-gray-800 hover:bg-gray-900 disabled:bg-gray-300 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+                        <i data-lucide="file-down" class="w-4 h-4"></i>
+                        ສົ່ງອອກ PDF
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Initial View / Empty State -->
+        <div id="initial-view" class="bg-white p-12 rounded-xl shadow-sm text-center border-2 border-dashed border-gray-300 block">
+            <i data-lucide="upload" class="mx-auto h-12 w-12 text-gray-400 mb-4"></i>
+            <h3 class="text-lg font-medium text-gray-900 mb-1">ຍັງບໍ່ມີຂໍ້ມູນ</h3>
+            <p class="text-gray-500">ກະລຸນາອັບໂຫຼດໄຟລ໌ CSV ທີ່ Export ມາຈາກ Excel ຂອງທ່ານເພື່ອເລີ່ມຕົ້ນ.</p>
+        </div>
+
+        <!-- Dashboard Content -->
+        <div id="dashboard-view" class="space-y-6 hidden">
+            <!-- Content will be injected here by JavaScript -->
+        </div>
+
+    </div>
+
+    <!-- Application Logic -->
+    <script>
+        // Initialize Icons
+        lucide.createIcons();
+
+        // Application State
+        let rawData = [];
+        let csvHeaders = [];
+        let selectedProvince = '';
+        let selectedDistrict = '';
+
+        // DOM Elements
+        const fileUpload = document.getElementById('file-upload');
+        const provinceSelect = document.getElementById('province-select');
+        const districtSelect = document.getElementById('district-select');
+        const printBtn = document.getElementById('print-btn');
+        const initialView = document.getElementById('initial-view');
+        const dashboardView = document.getElementById('dashboard-view');
+
+        // CSV Parser Utility
+        const parseCSV = (str) => {
+            const arr = [];
+            let quote = false;
+            let row = 0, col = 0, c = 0;
+            for (; c < str.length; c++) {
+                let cc = str[c], nc = str[c + 1];
+                arr[row] = arr[row] || [];
+                arr[row][col] = arr[row][col] || '';
+                if (cc === '"' && quote && nc === '"') { arr[row][col] += cc; ++c; continue; }
+                if (cc === '"') { quote = !quote; continue; }
+                if (cc === ',' && !quote) { ++col; continue; }
+                if (cc === '\r' && nc === '\n' && !quote) { ++row; col = 0; ++c; continue; }
+                if (cc === '\n' && !quote) { ++row; col = 0; continue; }
+                if (cc === '\r' && !quote) { ++row; col = 0; continue; }
+                arr[row][col] += cc;
+            }
+            if (arr.length === 0) return { headers: [], data: [] };
+            const headers = arr[0].map(h => h.trim());
+            const data = arr.slice(1).map(r => {
+                const obj = {};
+                headers.forEach((h, i) => { obj[h] = r[i] !== undefined ? r[i].trim() : ''; });
+                return obj;
+            });
+            return { headers, data };
+        };
+
+        // Event Listeners
+        fileUpload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    const text = event.target.result;
+                    const parsed = parseCSV(text);
+                    rawData = parsed.data;
+                    csvHeaders = parsed.headers;
+                    
+                    selectedProvince = '';
+                    selectedDistrict = '';
+                    
+                    updateDropdowns();
+                    renderDashboard();
+                };
+                reader.readAsText(file);
+            }
+        });
+
+        provinceSelect.addEventListener('change', (e) => {
+            selectedProvince = e.target.value;
+            selectedDistrict = ''; // Reset district when province changes
+            updateDropdowns(); // Re-populate districts based on new province
+            renderDashboard();
+        });
+
+        districtSelect.addEventListener('change', (e) => {
+            selectedDistrict = e.target.value;
+            renderDashboard();
+        });
+
+        printBtn.addEventListener('click', () => {
+            window.print();
+        });
+
+        // Update Dropdowns
+        function updateDropdowns() {
+            // Get unique provinces
+            const provs = new Set(rawData.map(d => d['work province']).filter(p => p && p.trim() !== ''));
+            const provinces = Array.from(provs).sort();
+            
+            // Populate province select
+            provinceSelect.innerHTML = '<option value="">-- ທຸກແຂວງ --</option>';
+            provinces.forEach(p => {
+                const option = document.createElement('option');
+                option.value = p;
+                option.textContent = p;
+                if (p === selectedProvince) option.selected = true;
+                provinceSelect.appendChild(option);
+            });
+            provinceSelect.disabled = false;
+
+            // Get unique districts based on selected province
+            let dataToUse = rawData;
+            if (selectedProvince) {
+                dataToUse = rawData.filter(d => d['work province'] === selectedProvince);
+            }
+            const dists = new Set(dataToUse.map(d => d['Work district']).filter(d => d && d.trim() !== ''));
+            const districts = Array.from(dists).sort();
+
+            // Populate district select
+            districtSelect.innerHTML = '<option value="">-- ທຸກເມືອງ --</option>';
+            districts.forEach(d => {
+                const option = document.createElement('option');
+                option.value = d;
+                option.textContent = d;
+                if (d === selectedDistrict) option.selected = true;
+                districtSelect.appendChild(option);
+            });
+            
+            districtSelect.disabled = !selectedProvince;
+            printBtn.disabled = false;
+        }
+
+        // Helper for Progress Bar
+        function getProgressBarHTML(label, value, colorClass) {
+            const safeValue = Math.min(100, Math.max(0, value));
+            return `
+                <div class="mb-4">
+                    <div class="flex justify-between mb-1">
+                        <span class="text-sm font-medium text-gray-700">${label}</span>
+                        <span class="text-sm font-bold text-gray-900">${value}%</span>
+                    </div>
+                    <div class="w-full bg-gray-200 rounded-full h-2.5">
+                        <div class="h-2.5 rounded-full ${colorClass}" style="width: ${safeValue}%"></div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Render Dashboard
+        function renderDashboard() {
+            initialView.classList.add('hidden');
+            dashboardView.classList.remove('hidden');
+
+            // Filter data
+            let filteredData = rawData;
+            if (selectedProvince) filteredData = filteredData.filter(d => d['work province'] === selectedProvince);
+            if (selectedDistrict) filteredData = filteredData.filter(d => d['Work district'] === selectedDistrict);
+
+            if (filteredData.length === 0) {
+                dashboardView.innerHTML = `
+                    <div class="bg-white p-8 rounded-xl shadow-sm text-center border border-gray-100">
+                        <p class="text-gray-500">ບໍ່ພົບຂໍ້ມູນຕາມເງື່ອນໄຂທີ່ທ່ານເລືອກ</p>
+                    </div>`;
+                return;
+            }
+
+            // --- Metrics Calculation ---
+            
+            // 1. Locations
+            const locs = Array.from(new Set(filteredData.map(d => d['Location']).filter(l => l && l.trim() !== '')));
+            const locationStr = locs.length > 0 ? locs.join(', ') : 'ບໍ່ລະບຸ';
+
+            // 2. Unique Participants & Gender
+            const participants = {};
+            filteredData.forEach(d => {
+                const name = d['Name and surname'];
+                if (name && name.trim() !== '') {
+                    if (!participants[name]) {
+                        participants[name] = {
+                            gender: (d['Gender'] || '').toLowerCase(),
+                            preScores: [],
+                            postScores: []
+                        };
+                    }
+                    
+                    let score = 0;
+                    for (let i = 1; i <= 14; i++) {
+                        const val = parseFloat(d[`cal${i}`]);
+                        if (!isNaN(val)) score += val;
+                    }
+                    
+                    const testType = (d['Is this pre or post test?'] || '').toLowerCase();
+                    if (testType.includes('pre')) participants[name].preScores.push(score);
+                    if (testType.includes('post')) participants[name].postScores.push(score);
+                }
+            });
+
+            const totalUnique = Object.keys(participants).length;
+            let maleCount = 0;
+            let femaleCount = 0;
+            
+            Object.values(participants).forEach(p => {
+                if (p.gender.includes('ຍິງ') || p.gender === 'female' || p.gender === 'f') {
+                    femaleCount++;
+                } else if (p.gender.includes('ຊາຍ') || p.gender === 'male' || p.gender === 'm') {
+                    maleCount++;
+                }
+            });
+
+            // 3. Pre / Post Comparison
+            const calculateAvg = (filterFn) => {
+                let preSum = 0, preCount = 0;
+                let postSum = 0, postCount = 0;
+
+                Object.values(participants).filter(filterFn).forEach(p => {
+                    if (p.preScores.length > 0) { preSum += p.preScores[0]; preCount++; }
+                    if (p.postScores.length > 0) { postSum += p.postScores[0]; postCount++; }
+                });
+
+                const maxScore = 14; 
+                const preAvg = preCount > 0 ? ((preSum / preCount) / maxScore) * 100 : 0;
+                const postAvg = postCount > 0 ? ((postSum / postCount) / maxScore) * 100 : 0;
+                
+                return { 
+                    pre: preAvg.toFixed(1), 
+                    post: postAvg.toFixed(1),
+                    diff: (postAvg - preAvg).toFixed(1)
+                };
+            };
+
+            const overallAvg = calculateAvg(() => true);
+            const femaleAvg = calculateAvg(p => p.gender.includes('ຍິງ') || p.gender === 'female' || p.gender === 'f');
+            const maleAvg = calculateAvg(p => p.gender.includes('ຊາຍ') || p.gender === 'male' || p.gender === 'm');
+
+            // 4. Question Item Analysis (cal1 - cal14)
+            const itemAnalysis = [];
+            for (let i = 1; i <= 14; i++) {
+                let preItemSum = 0, preItemCount = 0;
+                let postItemSum = 0, postItemCount = 0;
+
+                filteredData.forEach(d => {
+                    const val = parseFloat(d[`cal${i}`]);
+                    if (!isNaN(val)) {
+                        const testType = (d['Is this pre or post test?'] || '').toLowerCase();
+                        if (testType.includes('pre')) { preItemSum += val; preItemCount++; }
+                        if (testType.includes('post')) { postItemSum += val; postItemCount++; }
+                    }
+                });
+
+                // Index 17 is column R (0-indexed)
+                const headerIndex = 17 + (i - 1);
+                const questionText = csvHeaders[headerIndex] || `ຄຳຖາມທີ ${i}`;
+
+                itemAnalysis.push({
+                    questionText: questionText,
+                    pre: preItemCount > 0 ? ((preItemSum / preItemCount) * 100).toFixed(1) : 0,
+                    post: postItemCount > 0 ? ((postItemSum / postItemCount) * 100).toFixed(1) : 0,
+                });
+            }
+
+            // --- HTML Generation ---
+            
+            // Section 1 HTML
+            const section1HTML = `
+                <div>
+                    <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-700 w-6 h-6 rounded-full flex items-center justify-center text-sm">1</span>
+                        ຂໍ້ມູນທົ່ວໄປຂອງການຝຶກອົບຮົມ
+                    </h2>
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 print-grid">
+                        <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                            <div class="flex items-center gap-3 mb-2">
+                                <div class="bg-purple-100 p-2 rounded-lg"><i data-lucide="map-pin" class="text-purple-600 w-5 h-5"></i></div>
+                                <p class="text-sm font-medium text-gray-500">ສະຖານທີ່ຝຶກອົບຮົມ</p>
+                            </div>
+                            <p class="text-lg font-bold text-gray-900 truncate" title="${locationStr}">${locationStr}</p>
+                        </div>
+                        
+                        <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                            <div class="flex items-center gap-3 mb-2">
+                                <div class="bg-blue-100 p-2 rounded-lg"><i data-lucide="users" class="text-blue-600 w-5 h-5"></i></div>
+                                <p class="text-sm font-medium text-gray-500">ຜູ້ເຂົ້າຮ່ວມທັງໝົດ</p>
+                            </div>
+                            <p class="text-2xl font-bold text-gray-900">${totalUnique} <span class="text-sm font-normal text-gray-500">ຄົນ</span></p>
+                        </div>
+
+                        <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                            <div class="flex items-center gap-3 mb-2">
+                                <div class="bg-emerald-100 p-2 rounded-lg"><i data-lucide="user-check" class="text-emerald-600 w-5 h-5"></i></div>
+                                <p class="text-sm font-medium text-gray-500">ເພດຍິງ</p>
+                            </div>
+                            <p class="text-2xl font-bold text-gray-900">${femaleCount} <span class="text-sm font-normal text-gray-500">ຄົນ</span></p>
+                        </div>
+
+                        <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                            <div class="flex items-center gap-3 mb-2">
+                                <div class="bg-orange-100 p-2 rounded-lg"><i data-lucide="user" class="text-orange-600 w-5 h-5"></i></div>
+                                <p class="text-sm font-medium text-gray-500">ເພດຊາຍ</p>
+                            </div>
+                            <p class="text-2xl font-bold text-gray-900">${maleCount} <span class="text-sm font-normal text-gray-500">ຄົນ</span></p>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // Section 2 HTML
+            const getProgressColor = (diff) => Number(diff) > 0 ? 'text-emerald-600' : 'text-gray-600';
+            
+            const section2HTML = `
+                <div>
+                    <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-700 w-6 h-6 rounded-full flex items-center justify-center text-sm">2</span>
+                        ຜົນການວິເຄາະທຽບເປີເຊັນ (%) ກ່ອນ ແລະ ຫຼັງການຝຶກອົບຮົມ
+                    </h2>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        
+                        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                            <h3 class="text-lg font-bold text-gray-800 mb-4 text-center border-b pb-2">ສະເລ່ຍທັງໝົດ</h3>
+                            ${getProgressBarHTML('Pre-test (ກ່ອນ)', overallAvg.pre, 'bg-rose-500')}
+                            ${getProgressBarHTML('Post-test (ຫຼັງ)', overallAvg.post, 'bg-emerald-500')}
+                            <div class="mt-4 pt-4 border-t border-gray-100 flex justify-between items-center">
+                                <span class="text-sm text-gray-500">ຄວາມກ້າວໜ້າ:</span>
+                                <span class="text-lg font-bold ${getProgressColor(overallAvg.diff)}">
+                                    +${overallAvg.diff}%
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                            <h3 class="text-lg font-bold text-gray-800 mb-4 text-center border-b pb-2">ສະເລ່ຍເພດຍິງ</h3>
+                            ${getProgressBarHTML('Pre-test (ກ່ອນ)', femaleAvg.pre, 'bg-rose-400')}
+                            ${getProgressBarHTML('Post-test (ຫຼັງ)', femaleAvg.post, 'bg-emerald-400')}
+                            <div class="mt-4 pt-4 border-t border-gray-100 flex justify-between items-center">
+                                <span class="text-sm text-gray-500">ຄວາມກ້າວໜ້າ:</span>
+                                <span class="text-lg font-bold ${getProgressColor(femaleAvg.diff)}">
+                                    +${femaleAvg.diff}%
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                            <h3 class="text-lg font-bold text-gray-800 mb-4 text-center border-b pb-2">ສະເລ່ຍເພດຊາຍ</h3>
+                            ${getProgressBarHTML('Pre-test (ກ່ອນ)', maleAvg.pre, 'bg-rose-600')}
+                            ${getProgressBarHTML('Post-test (ຫຼັງ)', maleAvg.post, 'bg-emerald-600')}
+                            <div class="mt-4 pt-4 border-t border-gray-100 flex justify-between items-center">
+                                <span class="text-sm text-gray-500">ຄວາມກ້າວໜ້າ:</span>
+                                <span class="text-lg font-bold ${getProgressColor(maleAvg.diff)}">
+                                    +${maleAvg.diff}%
+                                </span>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            `;
+
+            // Section 3 HTML (Table)
+            let tableRowsHTML = '';
+            itemAnalysis.forEach((item) => {
+                tableRowsHTML += `
+                    <tr class="bg-white border-b hover:bg-gray-50">
+                        <td class="px-6 py-3">
+                            <div class="font-medium text-gray-900 text-sm leading-relaxed" title="${item.questionText.replace(/"/g, '&quot;')}">${item.questionText}</div>
+                        </td>
+                        <td class="px-6 py-3">
+                            <div class="flex items-center gap-2">
+                                <div class="w-16 bg-gray-200 rounded-full h-1.5"><div class="bg-rose-500 h-1.5 rounded-full" style="width: ${item.pre}%"></div></div>
+                                <span>${item.pre}%</span>
+                            </div>
+                        </td>
+                        <td class="px-6 py-3">
+                            <div class="flex items-center gap-2">
+                                <div class="w-16 bg-gray-200 rounded-full h-1.5"><div class="bg-emerald-500 h-1.5 rounded-full" style="width: ${item.post}%"></div></div>
+                                <span class="font-medium text-emerald-600">${item.post}%</span>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            const section3HTML = `
+                <div class="print-hidden">
+                    <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-700 w-6 h-6 rounded-full flex items-center justify-center text-sm">3</span>
+                        ລາຍລະອຽດອັດຕາການຕອບຖືກແຕ່ລະຂໍ້
+                    </h2>
+                    <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 overflow-x-auto">
+                        <table class="w-full text-sm text-left text-gray-500">
+                            <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+                                <tr>
+                                    <th scope="col" class="px-6 py-3 rounded-tl-lg min-w-[300px]">ຂໍ້ຄຳຖາມ</th>
+                                    <th scope="col" class="px-6 py-3 whitespace-nowrap">Pre-test (%)</th>
+                                    <th scope="col" class="px-6 py-3 rounded-tr-lg whitespace-nowrap">Post-test (%)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${tableRowsHTML}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+
+            // Combine and inject
+            dashboardView.innerHTML = section1HTML + section2HTML + section3HTML;
+            
+            // Re-initialize icons for newly injected HTML
+            lucide.createIcons();
+        }
+    </script>
+</body>
+</html>
